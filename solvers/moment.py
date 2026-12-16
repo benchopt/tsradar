@@ -1,11 +1,10 @@
 """Moment solver for the TSFM benchmark.
 
-Directly supports:
-  - forecasting : zero-shot point forecast via ``MOMENTPipeline.forecast``
+Provides ``embed_batch``: pooled patch embeddings for classification via the
+default adaptation strategies.
 
-Additionally provides:
-  - ``embed_batch``: pooled patch embeddings for classification via the
-    default adaptation strategies.
+MOMENT-1's forecasting head is randomly initialized and must be trained, so
+the solver does not support zero-shot forecasting.
 
 Model loading is done in ``set_objective`` (untimed).
 
@@ -18,13 +17,13 @@ import torch
 from momentfm import MOMENTPipeline
 
 from benchmark_utils.adapters import POOLERS
-from benchmark_utils.base_solver import BaseTSFMSolver, LinearProbeHead
+from benchmark_utils.base_solver import BaseTSFMSolver, LinearProbeHead, TaskType
 
 
 class Solver(LinearProbeHead, BaseTSFMSolver):
     """Moment foundation model solver.
 
-    Supports forecasting (zero-shot) and classification (linear probe).
+    Supports classification (linear probe).
     """
 
     name = "Moment"
@@ -45,8 +44,8 @@ class Solver(LinearProbeHead, BaseTSFMSolver):
     }
 
     @property
-    def supported_tasks(self):
-        return {"forecasting", "classification"}
+    def supported_tasks(self) -> set[TaskType]:
+        return {"classification"}
 
     @property
     def model_id(self):
@@ -58,47 +57,6 @@ class Solver(LinearProbeHead, BaseTSFMSolver):
             torch_dtype=torch.float32,
         )
         return pipeline.to(device)
-
-    @property
-    def quantile_levels(self):
-        return (0.5,)  # Moment outputs point forecasts only
-
-    def forecast_batch(self, inputs, covariates, prediction_length):
-        device = next(self.model.parameters()).device
-        # MOMENT-1 pretrains on fixed 512-step windows (64 patches) and
-        # claims no longer context, so the lookback is capped at the
-        # training horizon. This also keeps inputs clear of momentfm's
-        # fixed 5000-patch positional buffer, whose overflow crashes
-        # the encoder.
-        max_context = 64 * self.model.patch_len
-        results = []
-        for inp in inputs:
-            # inp: (T, C) — Moment expects (1, C, T)
-            if inp.shape[0] > max_context:
-                inp = inp[-max_context:]
-            x_enc = inp.float().T.unsqueeze(0).to(device)  # (1, C, T)
-            input_mask = torch.ones(1, inp.shape[0], dtype=torch.float32, device=device)
-
-            with torch.no_grad():
-                outputs = self.model.forecast(
-                    x_enc=x_enc,
-                    input_mask=input_mask,
-                    prediction_length=prediction_length,
-                )
-
-            forecast = outputs.forecast if hasattr(outputs, "forecast") else outputs
-            if isinstance(forecast, tuple):
-                forecast = forecast[0]
-
-            arr = forecast.squeeze(0).float().cpu()  # (C, H) or (H,)
-            if arr.ndim == 1:
-                arr = arr.unsqueeze(-1)  # (H, 1)
-            elif arr.shape[0] != prediction_length:
-                arr = arr.T  # (H, C)
-            arr = arr[:prediction_length]
-
-            results.append(arr.unsqueeze(-1))  # (H, C, 1)
-        return results
 
     def embed_batch(self, inputs):
         pooler = POOLERS[self.pooler]()
