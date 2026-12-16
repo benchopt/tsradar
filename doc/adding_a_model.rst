@@ -71,8 +71,8 @@ forecasting            ``embed_batch``      ridge regression from the embedding
 classification         ``embed_batch``      linear probe on the embedding
 classification         ``time_embed_batch`` linear probe on the mean-pooled
                                             temporal embedding
-anomaly_detection      ``embed_batch``      distance to the mean embedding
 anomaly_detection      ``forecast_batch``   forecast error
+anomaly_detection      ``embed_batch``      distance to the mean embedding
 event_detection        ``time_embed_batch`` logistic regression per position
 event_detection        ``embed_batch``      logistic regression on causal
                                             windows
