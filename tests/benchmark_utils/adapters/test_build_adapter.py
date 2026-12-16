@@ -6,6 +6,7 @@ import torch
 from benchmark_utils.adapters.forecast_residual import ForecastResidualAdapter
 from benchmark_utils.adapters.linear_probe import LinearProbeAdapter
 from benchmark_utils.base_solver import BaseTSFMSolver
+from benchmark_utils.inputs import ForecastInput
 
 
 class _ForecastAndEmbedSolver(BaseTSFMSolver):
@@ -82,3 +83,15 @@ def test_anomaly_keeps_embed_probe_for_embed_only_solver():
     solver = _EmbedOnlySolver.get_instance()
     adapter = solver.build_adapter("anomaly_detection", None)
     assert isinstance(adapter, LinearProbeAdapter)
+
+
+def test_forecast_fallback_handles_too_short_training_series():
+    solver = _EmbedOnlySolver.get_instance()
+    solver.X_train = [np.arange(10, dtype=np.float32)[:, None]]
+    solver.meta = {"prediction_length": 6}
+    adapter = solver.build_adapter("forecasting", None)
+
+    x = np.arange(16, dtype=np.float32)[:, None]
+    out = adapter.predict(ForecastInput(x=[x], cutoff_indexes=[[10]]))
+    assert out.quantiles[0].shape == (1, 6, 1, 1)
+    np.testing.assert_array_equal(out.quantiles[0][0, :, 0, 0], 9.0)
