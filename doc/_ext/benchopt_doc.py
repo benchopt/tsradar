@@ -11,8 +11,8 @@ of a benchopt benchmark (``objective.py``, ``datasets/``, ``solvers/``).
   the components with their parameters and requirements. ``:attrs:`` adds
   columns for class attributes, e.g. ``:attrs: task``.
 - ``.. benchopt-registry:: package.module.DICT`` renders a dict of functions,
-  such as a metrics registry. ``:flag:`` names a set of keys to mark, with
-  the column title given by ``:flag-label:``.
+  such as a metrics registry. ``:flag:`` names a set of keys to mark with
+  the text of ``:flag-label:``.
 
 The first two directives parse the source files instead of importing them,
 so the documentation builds without the dependencies of every component.
@@ -124,7 +124,6 @@ class InterfaceDirective(_RstDirective):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         }
         napoleon = NapoleonConfig(napoleon_use_param=True, napoleon_use_rtype=True)
-        link = _source_link(self.env, objective_file, "objective.py")
 
         steps = [
             (
@@ -149,11 +148,7 @@ class InterfaceDirective(_RstDirective):
                 _arg_names,
             ),
         ]
-        lines = [
-            f"The contract is read from {link}: each step is a dict passed "
-            "from one component to the next.",
-            "",
-        ]
+        lines = []
         for title, intro, method, get_keys in steps:
             lines += [title, "~" * len(title), ""]
             func = methods.get(method)
@@ -162,7 +157,16 @@ class InterfaceDirective(_RstDirective):
                 continue
             keys = ", ".join(f"``{k}``" for k in get_keys(func))
             doc = str(NumpyDocstring(ast.get_docstring(func) or "", napoleon))
-            lines += [f"{intro}: {keys}.", "", *doc.splitlines(), ""]
+            # The Python domain groups :param: fields into one readable list.
+            lines += [
+                f"{intro}: {keys}.",
+                "",
+                f".. py:method:: Objective.{method}({', '.join(_arg_names(func))})",
+                "   :no-index:",
+                "",
+                *(f"   {line}" for line in doc.splitlines()),
+                "",
+            ]
         return lines
 
 
@@ -191,7 +195,7 @@ def _static_attr(comp, name):
 
 
 class ComponentsDirective(_RstDirective):
-    """Table of the datasets or solvers of the benchmark."""
+    """One section per dataset or solver of the benchmark."""
 
     required_arguments = 1
     option_spec = {"attrs": directives.unchanged}
@@ -204,39 +208,34 @@ class ComponentsDirective(_RstDirective):
         attrs = [a for a in attrs if a]
         cls_name = "Dataset" if kind == "datasets" else "Solver"
 
-        header = ["Name", *attrs, "Description", "Parameters", "Requirements"]
-        lines = [".. list-table::", "   :header-rows: 1", ""]
-        lines += [f"   * - {header[0]}"] + [f"     - {h}" for h in header[1:]]
-
         # Read from the source files, without the components' dependencies.
         with skip_import_ctx():
             benchmark = Benchmark(Path(self.env.app.confdir).parent)
             components = getattr(benchmark, f"get_{kind}")()
+        lines = []
         for comp in sorted(components, key=lambda c: c.name.lower()):
             path = Path(comp._module_filename)
             self.env.note_dependency(str(path))
             cls_node = _find_class(path, cls_name)
             doc = ast.get_docstring(cls_node) if cls_node else ""
             values = _literal_attrs(cls_node, attrs) if cls_node else {}
+            lines += [comp.name, "~" * len(comp.name), ""]
+            if doc:
+                lines += [_summary(doc), ""]
+            lines += [f"- **Source**: {_source_link(self.env, path, path.name)}"]
+            lines += [f"- **{a}**: ``{values[a]}``" for a in attrs if a in values]
             params = _static_attr(comp, "parameters")
             if isinstance(params, dict):
-                params = "\n\n".join(f"``{k}``: ``{v!r}``" for k, v in params.items())
+                lines += ["- **Parameters**:", ""]
+                lines += [f"  - ``{k}``: ``{v!r}``" for k, v in params.items()]
+                lines += [""]
+            else:
+                lines += [f"- **Parameters**: {params}"]
             reqs = _static_attr(comp, "requirements")
             if isinstance(reqs, list):
-                reqs = ", ".join(f"``{r}``" for r in reqs)
-            cells = [
-                _source_link(self.env, path, comp.name),
-                *(f"``{values[a]}``" if a in values else "" for a in attrs),
-                _summary(doc),
-                params,
-                reqs,
-            ]
-            for i, cell in enumerate(cells):
-                prefix = "   * - " if i == 0 else "     - "
-                cell_lines = cell.splitlines() or [""]
-                lines.append(prefix + cell_lines[0])
-                lines += ["       " + c for c in cell_lines[1:]]
-        return lines + [""]
+                reqs = ", ".join(f"``{r}``" for r in reqs) or "none"
+            lines += [f"- **Requirements**: {reqs}", ""]
+        return lines
 
 
 # --- benchopt-registry ----------------------------------------------------
@@ -248,7 +247,7 @@ def _import_object(dotted):
 
 
 class RegistryDirective(_RstDirective):
-    """Table of a dict mapping names to documented functions."""
+    """List of a dict mapping names to documented functions."""
 
     required_arguments = 1
     option_spec = {
@@ -263,18 +262,15 @@ class RegistryDirective(_RstDirective):
             if "flag" in self.options
             else None
         )
-        header = ["Name", "Function", "Description"]
-        if flagged is not None:
-            header.append(self.options.get("flag-label", "Flag"))
-        lines = [".. list-table::", "   :header-rows: 1", ""]
-        lines += [f"   * - {header[0]}"] + [f"     - {h}" for h in header[1:]]
+        label = self.options.get("flag-label", "flagged")
+        lines = []
         for name, func in registry.items():
             target = f"{func.__module__}.{func.__qualname__}"
-            cells = [f"``{name}``", f":func:`~{target}`", _summary(func.__doc__)]
-            if flagged is not None:
-                cells.append("yes" if name in flagged else "")
-            lines.append(f"   * - {cells[0]}")
-            lines += [f"     - {c}" for c in cells[1:]]
+            summary = _summary(func.__doc__)
+            item = f"- :func:`{name} <{target}>`" + (f": {summary}" if summary else "")
+            if flagged is not None and name in flagged:
+                item += f" *({label})*"
+            lines.append(item)
         return lines + [""]
 
 
