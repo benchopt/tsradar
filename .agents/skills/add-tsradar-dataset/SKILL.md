@@ -1,49 +1,24 @@
 ---
 name: add-tsradar-dataset
-description: Use when adding a dataset to TSRadar (forecasting, classification, anomaly detection or event detection), or when changing what a TSRadar dataset returns. Covers where the data contract is documented, the task attribute and meta property read by solvers, duplicates with existing datasets, and testing. Read the using-benchopt skill too, for the generic Dataset rules.
+description: Use when adding a dataset to TSRadar (forecasting, classification, anomaly detection or event detection), or when changing what a TSRadar dataset returns (get_data contract, task attribute, meta property, metrics).
 ---
 
 # Add a dataset to TSRadar
 
-`doc/adding_a_dataset.rst` is the reference: what a dataset defines, what
-`get_data` returns for each task, downloads and tests. The exact shapes are
-in the module docstring of `objective.py`. Read both before writing code;
-this skill only adds the steps an agent tends to skip.
+The content lives in the docs; this skill only says what to read, in order.
 
-## 1. Before writing code
+1. `doc/adding_a_dataset.rst`: licence and overlaps with existing datasets,
+   what a dataset defines, what `get_data` returns per task, downloads and
+   tests. It is the reference, read it whole.
+2. The module docstring of `objective.py` for the exact shapes.
+3. The `using-benchopt` skill (`add-dataset.md`) for the generic Dataset
+   rules: `requirements`, `parameters`, `prepare`, `test_config`.
 
-- Look for the data in the existing datasets first (`datasets/`, and the
-  suites they load: GIFT-Eval, fev, Monash, UCR/UEA, TSB-UAD). Compare names,
-  sources and a few series. Report overlaps in the PR instead of adding
-  the same series twice.
-- Find the licence. A redistributable source is preferable; note the
-  licence in the PR either way.
-- Write in the PR what the dataset adds (domain, modality, task, fresh
-  data): one dataset is usually one axis of the radar.
+Before opening the PR, check the three TSRadar rules that agents break most:
 
-## 2. Start from the closest dataset
+- `task` is a class attribute and `meta` never loads the data;
+- no test label or post-cutoff target reaches the training part;
+- `Naive` runs on the `debug` version of the dataset.
 
-`datasets/monash.py` or `enedis.py` (forecasting, with covariates),
-`ucr.py` or `p2s.py` (classification), `svdb.py` or `yahoo.py` (anomaly
-detection), `mitdb.py` (event detection).
-
-## 3. Checks easy to miss
-
-- `task` is a class attribute, and `meta` never loads the data: solvers
-  read both in `skip()`.
-- A `debug` parameter keeps the dataset fast in `Objective.test_config`.
-- Series are `(T, C)` arrays even when univariate.
-- No test label or post-cutoff target in the training part.
-
-## 4. Test
-
-```bash
-benchopt install . -d <Name> -y
-benchopt test . --skip-install
-benchopt run . -d "<Name>[debug=True]" -s Naive -n 1
-python -m pytest
-```
-
-`Naive` must run (and `SeasonalNaive` on forecasting). If the download is
-blocked or slow on CI, add the dataset to `_CI_FLAKY_DATASETS` in
-`test_config.py`.
+If the doc is wrong or missing something, fix the doc in the same PR rather
+than this skill.

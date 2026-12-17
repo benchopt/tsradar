@@ -37,6 +37,26 @@ Capability           Input, one per series  Output, one per series
 ``forecast_batch`` also receives the covariates of each window and the
 prediction length ``H``. ``T'`` is set by the model, e.g. by its patch size.
 
+Implement every capability the model genuinely has, and none it would have to
+fake. Handle the model's own constraints (context length, channels, NaN)
+inside these methods, not in the adapters. ``supported_tasks`` lists only the
+tasks that the capabilities can serve (see the table below); if a fallback
+gives meaningless results for a model, leave that task out rather than
+special-casing it.
+
+Start from the closest existing solver:
+
+=========================================== ========================================
+Model                                       Example
+=========================================== ========================================
+embeddings only                             ``mantis.py``
+forecasts only                              ``tirex2.py``
+forecasts and per-step embeddings           ``chronos2.py``, ``timesfm.py``
+forecasts and series embeddings             ``chronos.py``
+in-context learning on the training labels  ``tabicl.py``, ``tabpfn.py``
+                                            (see ``doc/tabular_fm.rst``)
+=========================================== ========================================
+
 
 Skipping a dataset
 ------------------
@@ -99,3 +119,23 @@ Override ``build_adapter`` only when the model is itself the predictor and
 needs no adapter. For example, a tabular foundation model classifies by
 in-context learning on the training labels, so its classification fits the
 model directly instead of a linear probe on embeddings.
+
+
+Testing
+-------
+
+.. code-block::
+
+   $ benchopt install . -s <Name> -y
+   $ benchopt test . --skip-install
+   $ benchopt run . -s <Name> -d "Monash[debug=True]" -n 1
+
+Run one ``debug`` dataset per supported task. For a forecaster, check that the
+``leakage`` column is 0. A model that reads past ``x[:cutoff]`` is
+disqualified (``leakage = 1``, every metric ``+inf``); the usual culprits are
+padding, normalisation or a context window computed on the full series.
+
+Add tests in ``tests/solvers/`` only for logic of your own (input preparation,
+a custom ``skip``), not for the model's outputs. In the PR, list the tasks the
+model runs on and anything unusual: licence, gated weights, API key, GPU
+memory.

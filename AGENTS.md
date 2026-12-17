@@ -31,40 +31,22 @@ This file and the skills below only cover what is specific to TSRadar.
   exact data shapes; `benchmark_utils/base_solver.py` holds the default
   adapters.
 
-## Contracts to respect
+## Rules that are easy to break
 
-- **Models implement capabilities, not tasks.** A solver subclasses
-  `BaseTSFMSolver` and implements `forecast_batch`, `embed_batch` and/or
-  `time_embed_batch`. `build_adapter` then picks the adapter for each task
-  (see `doc/adding_a_model.rst`). Override `build_adapter` only when the
-  model is itself the predictor (e.g. in-context learning on the training
-  labels), and say why in the PR. Per-model adapter tricks make the
-  comparison unfair.
-- **No peeking at the future.** A forecaster receives full series and must
-  only read `x[:cutoff]`. The objective probes every forecaster: a leaky
-  model gets `leakage = 1` and every metric set to `+inf`.
-- **`skip()` avoids loading data.** Datasets expose a `task` class attribute
-  and, when they can, a `meta` property (e.g. `n_classes`) computed from
-  their parameters alone. Solvers read them with `getattr(..., "meta", {})`
-  and `.get`.
-- **Dependencies live in `requirements`** of the class that needs them,
-  with reasonable version bounds rather than exact pins, imported at
-  module top level, without `try/except`.
+Details are in the two docs above; the short version:
+
+- Models implement capabilities, not tasks: no per-model adapter.
+- Forecasters read only `x[:cutoff]`; the leakage probe disqualifies the
+  others.
+- `skip()` avoids loading data: datasets expose `task` and `meta` for it.
+- `requirements` use version bounds, not exact pins.
 
 ## Development loop
 
-```bash
-conda create -n tsfm python=3.13 && conda activate tsfm
-pip install --group dev
-benchopt install . -s <Solver> -d <Dataset> -y   # requirements of what you touch
-python -m pytest                                  # unit and leakage tests
-benchopt test . --skip-install                    # benchopt's design tests
-pyright                                           # type checking
-```
-
-For a smoke run, use a `debug` dataset from `Objective.test_config` (e.g.
-`benchopt run . -s <Solver> -d "Monash[debug=True]" -n 1`), then check that
-the `leakage` column is 0.
+Set up the environment as in the Development section of `README.rst`.
+Then run `benchopt test . --skip-install` and a smoke run on a `debug`
+dataset (`benchopt run . -s <Solver> -d "Monash[debug=True]" -n 1`), and
+check that the `leakage` column is 0.
 
 ## Working with the community
 
