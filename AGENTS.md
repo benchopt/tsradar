@@ -15,18 +15,21 @@ before editing a component or launching a run. Do not edit the synced copy.
 
 This file and the skills below only cover what is specific to TSRadar.
 
-## Layout
+## How TSRadar is organised
 
-| Path | What |
-|---|---|
-| `objective.py` | The objective. Its module docstring is **the data contract**: what each task's `get_data` returns, with shapes. |
-| `benchmark_utils/base_solver.py` | `BaseTSFMSolver`, the base of every model, and the default adapter of each task. |
-| `benchmark_utils/adapters/` | Task adapters: linear probe, forecast residual, encoders and poolers. |
-| `benchmark_utils/metrics.py` | Metrics, grouped per task (`FORECASTING_METRICS`, `CLASSIFICATION_METRICS`, `AD_METRICS`, `EVENT_METRICS`). |
-| `benchmark_utils/leakage.py` | The leakage probe applied to every forecaster. |
-| `datasets/`, `solvers/` | One file per dataset and per model. |
-| `plots/`, `scripts/` | Figures (Elo, head-to-head, leaderboard, critical differences) and result importers. |
-| `doc/adding_a_model.rst` | How to add a model, and which adapter each task uses. |
+- **Tasks, datasets, models.** Each dataset serves one task. A dataset, or a
+  suite of datasets such as Monash or UCR, is usually one axis of the radar,
+  and models get an Elo score per axis. A new dataset is worth adding when
+  it brings an axis the radar lacks (domain, modality, task, fresh data).
+- **Generalist models first.** TSRadar mostly targets foundation models
+  that can cope with many tasks. A model implements generic capabilities
+  (forecast, embed a series, embed each time step), and the benchmark
+  derives every task from them with the same adapters for all models. A
+  model that only fits one task is welcome as a baseline, not as the norm.
+- **Where to read.** `doc/adding_a_model.rst` and `doc/adding_a_dataset.rst`
+  explain both sides; the module docstring of `objective.py` gives the
+  exact data shapes; `benchmark_utils/base_solver.py` holds the default
+  adapters.
 
 ## Contracts to respect
 
@@ -40,12 +43,13 @@ This file and the skills below only cover what is specific to TSRadar.
 - **No peeking at the future.** A forecaster receives full series and must
   only read `x[:cutoff]`. The objective probes every forecaster: a leaky
   model gets `leakage = 1` and every metric set to `+inf`.
-- **`skip()` never loads data.** Datasets expose a `task` class attribute
+- **`skip()` avoids loading data.** Datasets expose a `task` class attribute
   and, when they can, a `meta` property (e.g. `n_classes`) computed from
   their parameters alone. Solvers read them with `getattr(..., "meta", {})`
   and `.get`.
 - **Dependencies live in `requirements`** of the class that needs them,
-  imported at module top level, without `try/except`.
+  with reasonable version bounds rather than exact pins, imported at
+  module top level, without `try/except`.
 
 ## Development loop
 

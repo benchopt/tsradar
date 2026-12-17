@@ -21,6 +21,17 @@ model genuinely has, and nothing it would have to fake:
 | embed a whole series in one vector | `embed_batch` | classification, anomaly detection, forecasting and event detection through fallbacks |
 | embed each time step / patch | `time_embed_batch` | event detection, classification |
 
+Preferred route per task, i.e. the first strategy `build_adapter` tries:
+
+- **forecasting**: the model's own `forecast_batch`. Ridge regression on
+  `embed_batch` is only a fallback.
+- **classification**: linear probe on `embed_batch`, else on mean-pooled
+  `time_embed_batch`.
+- **anomaly detection**: forecast error from `forecast_batch`, else distance
+  to the mean `embed_batch`.
+- **event detection**: per-position logistic regression on
+  `time_embed_batch`, else causal windows of `embed_batch`.
+
 `supported_tasks` must list only tasks that `build_adapter` can serve with
 the capabilities you implemented; otherwise it raises `NotImplementedError`.
 If a fallback gives poor results for a model (e.g. a forecasting head that
@@ -41,13 +52,16 @@ special-casing it.
 
 ## 3. Write the solver
 
-- `name`, `requirements` (pinned pip packages), `parameters` (at least the
+- `name`, `requirements` (pip packages with reasonable bounds, e.g.
+  `pip::chronos-forecasting>=3.0`, not exact pins), `parameters` (at least the
   checkpoint), and a small `test_config` if the default one is too heavy.
 - `supported_tasks` and `model_id` are properties. `model_id` identifies the
   weights: the model is reloaded only when it changes, and kept across
   datasets.
 - `load_model(device, dtype)` returns the model; it runs untimed in
   `set_objective`.
+- Forecasters define `quantile_levels`; declare `inference_batch_size` as
+  a parameter if the default of 128 windows per call runs out of GPU memory.
 - Batch methods take a list of `torch.Tensor`, one per series, shape
   `(T, C)`, and return a list:
   - `forecast_batch(inputs, covariates, prediction_length)` → `(H, C, Q)`
@@ -58,7 +72,8 @@ special-casing it.
   NaN) inside the solver, not in the adapters.
 - Need to skip some datasets? Override `skip()` reading
   `self.dataset_.task` and `getattr(self.dataset_, "meta", {})`, and end with
-  `return super().skip()`. Never load data in `skip()`.
+  `return super().skip()`. Avoid loading data in `skip()`: if a dataset
+  lacks a `meta` key you need, add it to the dataset rather than loading.
 
 Override `build_adapter` only when the model is the predictor itself, and
 explain why in the PR: a custom adapter per model breaks the fair

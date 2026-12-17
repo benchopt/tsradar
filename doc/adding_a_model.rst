@@ -18,6 +18,13 @@ What a subclass implements
 - ``load_model(device, dtype)``: returns the loaded model. It is called in
   ``set_objective``, so it is not timed.
 - At least one of the three capabilities below.
+- ``quantile_levels``, if the model forecasts: the levels of the quantiles
+  that ``forecast_batch`` returns. Make it a ``functools.cached_property``
+  when reading it needs the loaded model.
+
+``inference_batch_size`` (128 by default) is the number of windows sent to the
+model per call. Declare it as a parameter to lower it for a large model that
+runs out of GPU memory.
 
 ==================== ====================== ===============================
 Capability           Input, one per series  Output, one per series
@@ -77,6 +84,13 @@ event_detection        ``time_embed_batch`` logistic regression per position
 event_detection        ``embed_batch``      logistic regression on causal
                                             windows
 ====================== ==================== ===================================
+
+The first row of each task is the preferred route, and the order of the
+table is the order of the fallbacks. Forecasting and anomaly detection use the
+model's own forecasts when it has a forecasting head; classification probes the
+embedding of the whole series; event detection needs one embedding per time
+step to locate events. A fallback lets a model take part in a task it was not
+designed for, which is part of what the benchmark measures.
 
 So most models never deal with adapters. They implement one of the three
 capabilities, and the matching adapter is built for each task.
