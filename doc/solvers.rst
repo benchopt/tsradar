@@ -2,7 +2,8 @@ Solvers
 =======
 
 Generated from ``solvers/``: the first paragraph of each class docstring, its
-parameter grid and its requirements.
+parameters (description from the ``Parameters`` section of the docstring, and
+grid of values) and its requirements.
 
 Solvers are grouped by base class, with the solvers tagged EEG apart.
 Foundation models derive from

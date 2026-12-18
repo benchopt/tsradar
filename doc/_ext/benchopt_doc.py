@@ -8,7 +8,11 @@ of a benchopt benchmark (``objective.py``, ``datasets/``, ``solvers/``).
   ``Objective.set_data``, ``Objective.get_objective`` and
   ``Objective.evaluate_result``.
 - ``.. benchopt-components:: datasets`` (or ``solvers``) renders a section
-  per component with its parameters and requirements. ``:attrs:`` adds
+  per component with its parameters and requirements. Each parameter shows
+  its type and description from the ``Parameters`` section of the class
+  docstring, or of a base class in the benchmark, then its grid of values.
+  The build warns on grid parameters without a description, and on
+  described parameters that are not in the grid. ``:attrs:`` adds
   class attributes, e.g. ``:attrs: task``. ``:methods:`` lists which of
   the given methods the component defines. ``:group-by:`` groups the
   components by a class attribute, or by their last base class with
@@ -240,6 +244,60 @@ def _matches(expr, values):
     return evaluate(tree.body)
 
 
+_SECTION = re.compile(r"^(\w[\w ]*)\n-{3,}$", re.M)
+
+
+def _param_docs(doc):
+    """``{name: (type, description)}`` from a numpydoc Parameters section."""
+    doc = inspect.cleandoc(doc or "")
+    headers = list(_SECTION.finditer(doc))
+    for header, nxt in zip(headers, headers[1:] + [None]):
+        if header.group(1) == "Parameters":
+            body = doc[header.end() : nxt.start() if nxt else len(doc)]
+            break
+    else:
+        return {}
+    params, name = {}, None
+    for line in body.splitlines():
+        if line and not line[0].isspace():
+            name, _, kind = line.partition(":")
+            for n in name.split(","):
+                params[n.strip()] = (kind.strip(), [])
+            name = name.split(",")[0].strip()
+        elif name and line.strip():
+            params[name][1].append(line.strip())
+    return {n: (kind, " ".join(desc)) for n, (kind, desc) in params.items()}
+
+
+def _inherited_param_docs(path, cls_node, root):
+    """Parameter docs of the class, then of its bases defined in ``root``."""
+    docs = _param_docs(ast.get_docstring(cls_node))
+    tree = ast.parse(path.read_text())
+    imports = {
+        alias.asname or alias.name: node.module
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom) and node.module
+        for alias in node.names
+    }
+    for base in cls_node.bases:
+        name = ast.unparse(base)
+        module = imports.get(name)
+        if module is None:
+            base_path, base_node = path, _find_class(path, name)
+        else:
+            base_path = root / Path(*module.split("."))
+            base_path = (
+                base_path / "__init__.py"
+                if base_path.is_dir()
+                else base_path.with_suffix(".py")
+            )
+            base_node = _find_class(base_path, name) if base_path.exists() else None
+        if base_node is not None:
+            inherited = _inherited_param_docs(base_path, base_node, root)
+            docs = {**inherited, **docs}
+    return docs
+
+
 def _names(option):
     return [n.strip() for n in (option or "").split(",") if n.strip()]
 
@@ -274,9 +332,29 @@ class ComponentsDirective(_RstDirective):
             lines += ["- **Implements**: " + ", ".join(f"``{m}``" for m in implemented)]
         params = _static_attr(comp, "parameters")
         if isinstance(params, dict):
+            root = Path(self.env.app.confdir).parent
+            docs = _inherited_param_docs(path, cls_node, root)
+            location = f"{path}:{cls_node.lineno}"
             lines += ["- **Parameters**:", ""]
-            lines += [f"  - ``{k}``: ``{v!r}``" for k, v in params.items()]
+            for name, grid in params.items():
+                kind, desc = docs.get(name, ("", ""))
+                if name not in docs:
+                    logger.warning(
+                        f"{comp.name}: parameter {name!r} is not described "
+                        "in the Parameters section of its docstring.",
+                        location=location,
+                    )
+                item = f"  - ``{name}``" + (f" (*{kind}*)" if kind else "")
+                item += f": {desc} Grid: " if desc else ": grid "
+                lines += [item + f"``{grid!r}``"]
             lines += [""]
+            own = _param_docs(doc)
+            for name in own.keys() - params.keys():
+                logger.warning(
+                    f"{comp.name}: parameter {name!r} is described but not "
+                    "in the parameter grid.",
+                    location=location,
+                )
         else:
             lines += [f"- **Parameters**: {params}"]
         reqs = _static_attr(comp, "requirements")

@@ -28,6 +28,9 @@ What a dataset defines
 ----------------------
 
 - ``name``, ``requirements`` and ``parameters``, as for any benchopt dataset.
+  The ``Parameters`` section of the class docstring describes every entry of
+  ``parameters``. :doc:`datasets` shows it, and the doc build warns on a
+  missing one.
 - ``task``: the task, as a **class attribute**. Solvers read it in ``skip()``,
   before the data is loaded.
 - A ``debug`` parameter that loads a few series only, used in
