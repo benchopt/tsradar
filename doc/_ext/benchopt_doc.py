@@ -7,9 +7,12 @@ of a benchopt benchmark (``objective.py``, ``datasets/``, ``solvers/``).
   objective and the solvers, from the signatures and docstrings of
   ``Objective.set_data``, ``Objective.get_objective`` and
   ``Objective.evaluate_result``.
-- ``.. benchopt-components:: datasets`` (or ``solvers``) renders a table of
-  the components with their parameters and requirements. ``:attrs:`` adds
-  columns for class attributes, e.g. ``:attrs: task``.
+- ``.. benchopt-components:: datasets`` (or ``solvers``) renders a section
+  per component with its parameters and requirements. ``:attrs:`` adds
+  class attributes, e.g. ``:attrs: task``. ``:methods:`` lists which of
+  the given methods the component defines. ``:group-by:`` groups the
+  components by a class attribute, or by their last base class with
+  ``:group-by: base``.
 - ``.. benchopt-registry:: package.module.DICT`` renders a dict of functions,
   such as a metrics registry. ``:flag:`` names a set of keys to mark with
   the text of ``:flag-label:``.
@@ -19,7 +22,9 @@ so the documentation builds without the dependencies of every component.
 
 The benchmark is the parent folder of ``conf.py``. Set
 ``benchopt_source_url`` in ``conf.py`` to link each component to its source,
-e.g. ``"https://github.com/org/bench/blob/main/{path}"``.
+e.g. ``"https://github.com/org/bench/blob/main/{path}"``. Set
+``benchopt_group_titles`` to a dict from group keys to section titles. Its
+order is the order of the sections, and other groups come after it.
 """
 
 import ast
@@ -194,48 +199,89 @@ def _static_attr(comp, name):
         return "*computed at import*"
 
 
+def _names(option):
+    return [n.strip() for n in (option or "").split(",") if n.strip()]
+
+
 class ComponentsDirective(_RstDirective):
     """One section per dataset or solver of the benchmark."""
 
     required_arguments = 1
-    option_spec = {"attrs": directives.unchanged}
+    option_spec = {
+        "attrs": directives.unchanged,
+        "methods": directives.unchanged,
+        "group-by": directives.unchanged,
+    }
+
+    def component_lines(self, comp, path, cls_node, values):
+        methods = _names(self.options.get("methods"))
+        defined = {n.name for n in cls_node.body if isinstance(n, ast.FunctionDef)}
+        doc = ast.get_docstring(cls_node)
+        lines = [comp.name, "~" * len(comp.name), ""]
+        if doc:
+            lines += [_summary(doc), ""]
+        lines += [f"- **Source**: {_source_link(self.env, path, path.name)}"]
+        lines += [
+            f"- **{a}**: ``{values[a]}``"
+            for a in _names(self.options.get("attrs"))
+            if a in values
+        ]
+        if implemented := [m for m in methods if m in defined]:
+            lines += ["- **Implements**: " + ", ".join(f"``{m}``" for m in implemented)]
+        params = _static_attr(comp, "parameters")
+        if isinstance(params, dict):
+            lines += ["- **Parameters**:", ""]
+            lines += [f"  - ``{k}``: ``{v!r}``" for k, v in params.items()]
+            lines += [""]
+        else:
+            lines += [f"- **Parameters**: {params}"]
+        reqs = _static_attr(comp, "requirements")
+        if isinstance(reqs, list):
+            reqs = ", ".join(f"``{r}``" for r in reqs) or "none"
+        return lines + [f"- **Requirements**: {reqs}", ""]
 
     def rst_lines(self):
         kind = self.arguments[0]
         if kind not in ("datasets", "solvers"):
             raise self.error("Argument must be 'datasets' or 'solvers'.")
-        attrs = [a.strip() for a in self.options.get("attrs", "").split(",")]
-        attrs = [a for a in attrs if a]
         cls_name = "Dataset" if kind == "datasets" else "Solver"
+        group_by = self.options.get("group-by")
+        attrs = _names(self.options.get("attrs")) + [group_by]
 
         # Read from the source files, without the components' dependencies.
         with skip_import_ctx():
             benchmark = Benchmark(Path(self.env.app.confdir).parent)
             components = getattr(benchmark, f"get_{kind}")()
-        lines = []
+        groups = {}
         for comp in sorted(components, key=lambda c: c.name.lower()):
             path = Path(comp._module_filename)
             self.env.note_dependency(str(path))
             cls_node = _find_class(path, cls_name)
-            doc = ast.get_docstring(cls_node) if cls_node else ""
-            values = _literal_attrs(cls_node, attrs) if cls_node else {}
-            lines += [comp.name, "~" * len(comp.name), ""]
-            if doc:
-                lines += [_summary(doc), ""]
-            lines += [f"- **Source**: {_source_link(self.env, path, path.name)}"]
-            lines += [f"- **{a}**: ``{values[a]}``" for a in attrs if a in values]
-            params = _static_attr(comp, "parameters")
-            if isinstance(params, dict):
-                lines += ["- **Parameters**:", ""]
-                lines += [f"  - ``{k}``: ``{v!r}``" for k, v in params.items()]
-                lines += [""]
+            values = _literal_attrs(cls_node, attrs)
+            if group_by == "base":
+                key = ast.unparse(cls_node.bases[-1]) if cls_node.bases else None
             else:
-                lines += [f"- **Parameters**: {params}"]
-            reqs = _static_attr(comp, "requirements")
-            if isinstance(reqs, list):
-                reqs = ", ".join(f"``{r}``" for r in reqs) or "none"
-            lines += [f"- **Requirements**: {reqs}", ""]
-        return lines
+                key = values.get(group_by)
+            lines = self.component_lines(comp, path, cls_node, values)
+            groups.setdefault(key, []).append(lines)
+        if group_by is None:
+            return [line for lines in groups[None] for line in lines]
+
+        titles = self.env.config.benchopt_group_titles or {}
+        order = list(titles)
+        keys = sorted(
+            groups,
+            key=lambda k: (k not in order, order.index(k) if k in order else 0, str(k)),
+        )
+        out = []
+        for key in keys:
+            if key is None:
+                title = f"No ``{group_by}``"
+            else:
+                title = titles.get(key, str(key).replace("_", " ").capitalize())
+            out += [title, "-" * len(title), ""]
+            out += [line for lines in groups[key] for line in lines]
+        return out
 
 
 # --- benchopt-registry ----------------------------------------------------
@@ -276,6 +322,7 @@ class RegistryDirective(_RstDirective):
 
 def setup(app):
     app.add_config_value("benchopt_source_url", None, "env")
+    app.add_config_value("benchopt_group_titles", None, "env")
     app.add_directive("benchopt-interface", InterfaceDirective)
     app.add_directive("benchopt-components", ComponentsDirective)
     app.add_directive("benchopt-registry", RegistryDirective)

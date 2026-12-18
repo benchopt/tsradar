@@ -44,6 +44,15 @@ napoleon_numpy_docstring = True
 napoleon_google_docstring = False
 
 benchopt_source_url = "https://github.com/benchopt/tsradar/blob/main/{path}"
+benchopt_group_titles = {
+    "forecasting": "Forecasting",
+    "classification": "Classification",
+    "anomaly_detection": "Anomaly detection",
+    "event_detection": "Event detection",
+    "BaseTSFMSolver": "Time series foundation models",
+    "TabularFMSolver": "Tabular foundation models",
+    "BaseSolver": "Solvers with their own adapters",
+}
 
 exclude_patterns = ["_build"]
 templates_path = ["_templates"]
