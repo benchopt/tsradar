@@ -4,7 +4,7 @@ Solvers
 Generated from ``solvers/``: the first paragraph of each class docstring, its
 parameter grid and its requirements.
 
-Solvers are grouped by base class. Foundation models derive from
+Solvers are grouped by base class, with EEG models apart. Foundation models derive from
 :class:`~benchmark_utils.base_solver.BaseTSFMSolver` and implement
 capabilities (``forecast_batch``, ``embed_batch``, ``time_embed_batch``),
 which the shared adapters turn into every task. Tabular foundation models
@@ -14,5 +14,9 @@ clients. **Implements** lists the capabilities a solver defines, and
 ``build_adapter`` when it overrides the default adapters.
 
 .. benchopt-components:: solvers
-   :group-by: base
    :methods: forecast_batch, embed_batch, time_embed_batch, build_adapter
+
+   EEG foundation models: base:BaseTSFMSolver and tag:EEG
+   Time series foundation models: base:BaseTSFMSolver
+   Tabular foundation models: base:TabularFMSolver
+   Solvers with their own adapters: base:BaseSolver

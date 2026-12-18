@@ -12,7 +12,12 @@ of a benchopt benchmark (``objective.py``, ``datasets/``, ``solvers/``).
   class attributes, e.g. ``:attrs: task``. ``:methods:`` lists which of
   the given methods the component defines. ``:group-by:`` groups the
   components by a class attribute, or by their last base class with
-  ``:group-by: base``.
+  ``:group-by: base``. Instead, the directive content can list sections as
+  ``Title: expression`` lines. An expression combines terms with ``and``,
+  ``or``, ``not`` and parentheses. A term is ``base:<class>`` (a direct base
+  class), ``tag:<tag>`` (in the ``tags`` attribute) or ``<attr>:<value>``.
+  Each component goes to the first section it matches, and the others to a
+  last "Other" section.
 - ``.. benchopt-registry:: package.module.DICT`` renders a dict of functions,
   such as a metrics registry. ``:flag:`` names a set of keys to mark with
   the text of ``:flag-label:``.
@@ -30,6 +35,7 @@ order is the order of the sections, and other groups come after it.
 import ast
 import importlib
 import inspect
+import re
 from pathlib import Path
 
 from benchopt.benchmark import Benchmark
@@ -178,15 +184,15 @@ class InterfaceDirective(_RstDirective):
 # --- benchopt-components --------------------------------------------------
 
 
-def _literal_attrs(cls_node, names):
-    values = {}
+def _literal_attrs(cls_node):
+    values = {"base": [ast.unparse(b) for b in cls_node.bases]}
     for node in cls_node.body:
         if isinstance(node, ast.Assign):
             for target in node.targets:
-                if isinstance(target, ast.Name) and target.id in names:
+                if isinstance(target, ast.Name):
                     try:
                         values[target.id] = ast.literal_eval(node.value)
-                    except ValueError:
+                    except (ValueError, TypeError):
                         values[target.id] = ast.unparse(node.value)
     return values
 
@@ -199,6 +205,35 @@ def _static_attr(comp, name):
         return "*computed at import*"
 
 
+_TERM = re.compile(r"(\w+):([\w.-]+)")
+
+
+def _matches(expr, values):
+    """Evaluate a section expression such as ``base:X and not tag:Y``."""
+    terms = []
+
+    def placeholder(match):
+        terms.append(match.groups())
+        return f"_{len(terms) - 1}"
+
+    def term(key, value):
+        actual = values.get("tags" if key == "tag" else key)
+        return value in actual if isinstance(actual, list) else value == actual
+
+    def evaluate(node):
+        if isinstance(node, ast.BoolOp):
+            results = [evaluate(v) for v in node.values]
+            return all(results) if isinstance(node.op, ast.And) else any(results)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            return not evaluate(node.operand)
+        if isinstance(node, ast.Name) and node.id.startswith("_"):
+            return term(*terms[int(node.id[1:])])
+        raise ValueError(f"Invalid section expression: {expr!r}")
+
+    tree = ast.parse(_TERM.sub(placeholder, expr.strip()), mode="eval")
+    return evaluate(tree.body)
+
+
 def _names(option):
     return [n.strip() for n in (option or "").split(",") if n.strip()]
 
@@ -207,6 +242,7 @@ class ComponentsDirective(_RstDirective):
     """One section per dataset or solver of the benchmark."""
 
     required_arguments = 1
+    has_content = True
     option_spec = {
         "attrs": directives.unchanged,
         "methods": directives.unchanged,
@@ -226,6 +262,8 @@ class ComponentsDirective(_RstDirective):
             for a in _names(self.options.get("attrs"))
             if a in values
         ]
+        if tags := values.get("tags"):
+            lines += ["- **Tags**: " + ", ".join(f"``{t}``" for t in tags)]
         if implemented := [m for m in methods if m in defined]:
             lines += ["- **Implements**: " + ", ".join(f"``{m}``" for m in implemented)]
         params = _static_attr(comp, "parameters")
@@ -246,41 +284,56 @@ class ComponentsDirective(_RstDirective):
             raise self.error("Argument must be 'datasets' or 'solvers'.")
         cls_name = "Dataset" if kind == "datasets" else "Solver"
         group_by = self.options.get("group-by")
-        attrs = _names(self.options.get("attrs")) + [group_by]
 
         # Read from the source files, without the components' dependencies.
         with skip_import_ctx():
             benchmark = Benchmark(Path(self.env.app.confdir).parent)
             components = getattr(benchmark, f"get_{kind}")()
-        groups = {}
+        entries = []
         for comp in sorted(components, key=lambda c: c.name.lower()):
             path = Path(comp._module_filename)
             self.env.note_dependency(str(path))
             cls_node = _find_class(path, cls_name)
-            values = _literal_attrs(cls_node, attrs)
-            if group_by == "base":
-                key = ast.unparse(cls_node.bases[-1]) if cls_node.bases else None
-            else:
-                key = values.get(group_by)
-            lines = self.component_lines(comp, path, cls_node, values)
-            groups.setdefault(key, []).append(lines)
-        if group_by is None:
-            return [line for lines in groups[None] for line in lines]
+            values = _literal_attrs(cls_node)
+            entries.append((values, self.component_lines(comp, path, cls_node, values)))
 
-        titles = self.env.config.benchopt_group_titles or {}
-        order = list(titles)
-        keys = sorted(
-            groups,
-            key=lambda k: (k not in order, order.index(k) if k in order else 0, str(k)),
-        )
+        if self.content:
+            sections = [line.split(":", 1) for line in self.content if line.strip()]
+            groups = {title.strip(): [] for title, _ in sections}
+            groups[f"Other {kind}"] = []
+            for values, lines in entries:
+                title = next(
+                    (t.strip() for t, expr in sections if _matches(expr, values)),
+                    f"Other {kind}",
+                )
+                groups[title].append(lines)
+        elif group_by:
+            titles = self.env.config.benchopt_group_titles or {}
+            keyed = {}
+            for values, lines in entries:
+                key = values.get(group_by)
+                if group_by == "base":
+                    key = key[-1] if key else None
+                keyed.setdefault(key, []).append(lines)
+            order = list(titles)
+            keys = sorted(
+                keyed,
+                key=lambda k: (order.index(k) if k in order else len(order), str(k)),
+            )
+            groups = {
+                f"No ``{group_by}``"
+                if k is None
+                else titles.get(k, str(k).replace("_", " ").capitalize()): keyed[k]
+                for k in keys
+            }
+        else:
+            return [line for _, lines in entries for line in lines]
+
         out = []
-        for key in keys:
-            if key is None:
-                title = f"No ``{group_by}``"
-            else:
-                title = titles.get(key, str(key).replace("_", " ").capitalize())
-            out += [title, "-" * len(title), ""]
-            out += [line for lines in groups[key] for line in lines]
+        for title, members in groups.items():
+            if members:
+                out += [title, "-" * len(title), ""]
+                out += [line for lines in members for line in lines]
         return out
 
 
