@@ -61,7 +61,6 @@ html_theme = "pydata_sphinx_theme"
 html_title = "TSRadar"
 html_sidebars = {"**": []}
 html_show_sourcelink = False
-# Same radar logo and favicon as the leaderboard page (html/leaderboard.mako.html).
 html_static_path = ["_static"]
 html_favicon = "_static/favicon.svg"
 html_theme_options = {
