@@ -345,8 +345,8 @@ class ComponentsDirective(_RstDirective):
                         location=location,
                     )
                 item = f"  - ``{name}``" + (f" (*{kind}*)" if kind else "")
-                item += f": {desc} Grid: " if desc else ": grid "
-                lines += [item + f"``{grid!r}``"]
+                item += f": {desc}" if desc else ""
+                lines += [item, "", f"    Grid: ``{grid!r}``", ""]
             lines += [""]
             own = _param_docs(doc)
             for name in own.keys() - params.keys():
