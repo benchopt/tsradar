@@ -41,19 +41,23 @@ than the best score of any one of them.
    </script>
 
 .. toctree::
-   :maxdepth: 1
-   :caption: Contributing
+   :hidden:
 
    adding_a_model
    adding_a_dataset
    tabular_fm
+   reference
 
-.. toctree::
-   :maxdepth: 1
-   :caption: Reference
+.. rubric:: Contributing
 
-   interface
-   datasets
-   solvers
-   metrics
-   api
+- :doc:`adding_a_model`
+- :doc:`adding_a_dataset`
+- :doc:`tabular_fm`
+
+.. rubric:: Reference
+
+- :doc:`interface`
+- :doc:`datasets`
+- :doc:`solvers`
+- :doc:`metrics`
+- :doc:`api`
