@@ -16,8 +16,9 @@ of a benchopt benchmark (``objective.py``, ``datasets/``, ``solvers/``).
   ``Title: expression`` lines. An expression combines terms with ``and``,
   ``or``, ``not`` and parentheses. A term is ``base:<class>`` (a direct base
   class), ``tag:<tag>`` (in the ``tags`` attribute) or ``<attr>:<value>``.
-  Each component goes to the first section it matches, and the others to a
-  last "Other" section.
+  Sections keep the order of the lines. A component goes to the most
+  specific section it matches: the one whose matches are a subset of the
+  others'. Components that match nothing go to a last "Other" section.
 - ``.. benchopt-registry:: package.module.DICT`` renders a dict of functions,
   such as a metrics registry. ``:flag:`` names a set of keys to mark with
   the text of ``:flag-label:``.
@@ -45,7 +46,10 @@ from docutils.parsers.rst import directives
 from docutils.statemachine import StringList
 from sphinx.ext.napoleon import Config as NapoleonConfig
 from sphinx.ext.napoleon.docstring import NumpyDocstring
+from sphinx.util import logging
 from sphinx.util.docutils import SphinxDirective
+
+logger = logging.getLogger(__name__)
 
 
 # --- helpers --------------------------------------------------------------
@@ -299,14 +303,27 @@ class ComponentsDirective(_RstDirective):
 
         if self.content:
             sections = [line.split(":", 1) for line in self.content if line.strip()]
-            groups = {title.strip(): [] for title, _ in sections}
+            matched = {
+                title.strip(): {i for i, (v, _) in enumerate(entries) if _matches(e, v)}
+                for title, e in sections
+            }
+            groups = {title: [] for title in matched}
             groups[f"Other {kind}"] = []
-            for values, lines in entries:
-                title = next(
-                    (t.strip() for t, expr in sections if _matches(expr, values)),
-                    f"Other {kind}",
-                )
-                groups[title].append(lines)
+            for i, (_, lines) in enumerate(entries):
+                candidates = [t for t, members in matched.items() if i in members]
+                # The most specific sections: no other match is a strict subset.
+                specific = [
+                    t
+                    for t in candidates
+                    if not any(matched[u] < matched[t] for u in candidates)
+                ]
+                if len(specific) > 1:
+                    logger.warning(
+                        f"{lines[0]} matches sections {specific} and none is a "
+                        f"subset of the other: it goes to {specific[0]!r}.",
+                        location=self.get_location(),
+                    )
+                groups[specific[0] if specific else f"Other {kind}"].append(lines)
         elif group_by:
             titles = self.env.config.benchopt_group_titles or {}
             keyed = {}

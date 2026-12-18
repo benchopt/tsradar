@@ -16,7 +16,7 @@ clients. **Implements** lists the capabilities a solver defines, and
 .. benchopt-components:: solvers
    :methods: forecast_batch, embed_batch, time_embed_batch, build_adapter
 
-   EEG foundation models: base:BaseTSFMSolver and tag:EEG
    Time series foundation models: base:BaseTSFMSolver
+   EEG foundation models: base:BaseTSFMSolver and tag:EEG
    Tabular foundation models: base:TabularFMSolver
    Solvers with their own adapters: base:BaseSolver
