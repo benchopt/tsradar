@@ -59,7 +59,17 @@ templates_path = ["_templates"]
 
 html_theme = "pydata_sphinx_theme"
 html_title = "TSRadar"
+html_sidebars = {"**": []}
+html_show_sourcelink = False
+# Same radar logo and favicon as the leaderboard page (html/leaderboard.mako.html).
+html_static_path = ["_static"]
+html_favicon = "_static/favicon.svg"
 html_theme_options = {
+    "logo": {
+        "image_light": "_static/logo_light.svg",
+        "image_dark": "_static/logo_dark.svg",
+        "text": "TSRadar",
+    },
     "github_url": "https://github.com/benchopt/tsradar",
     "navigation_with_keys": False,
 }
