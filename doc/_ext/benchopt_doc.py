@@ -18,7 +18,9 @@ of a benchopt benchmark (``objective.py``, ``datasets/``, ``solvers/``).
   class), ``tag:<tag>`` (in the ``tags`` attribute) or ``<attr>:<value>``.
   Sections keep the order of the lines. A component goes to the most
   specific section it matches: the one whose matches are a subset of the
-  others'. Components that match nothing go to a last "Other" section.
+  others'. Between sections that are not nested, one with a ``tag:`` term
+  wins, as tags are set by hand. Components that match nothing go to a last
+  "Other" section.
 - ``.. benchopt-registry:: package.module.DICT`` renders a dict of functions,
   such as a metrics registry. ``:flag:`` names a set of keys to mark with
   the text of ``:flag-label:``.
@@ -307,6 +309,7 @@ class ComponentsDirective(_RstDirective):
                 title.strip(): {i for i, (v, _) in enumerate(entries) if _matches(e, v)}
                 for title, e in sections
             }
+            expressions = {title.strip(): e for title, e in sections}
             groups = {title: [] for title in matched}
             groups[f"Other {kind}"] = []
             for i, (_, lines) in enumerate(entries):
@@ -317,10 +320,13 @@ class ComponentsDirective(_RstDirective):
                     for t in candidates
                     if not any(matched[u] < matched[t] for u in candidates)
                 ]
+                # Then the ones with a tag, which is set by hand.
+                tagged = [t for t in specific if "tag:" in expressions[t]]
+                specific = tagged or specific
                 if len(specific) > 1:
                     logger.warning(
-                        f"{lines[0]} matches sections {specific} and none is a "
-                        f"subset of the other: it goes to {specific[0]!r}.",
+                        f"{lines[0]} matches sections {specific}, none is a subset "
+                        f"of the other: it goes to {specific[0]!r}.",
                         location=self.get_location(),
                     )
                 groups[specific[0] if specific else f"Other {kind}"].append(lines)
