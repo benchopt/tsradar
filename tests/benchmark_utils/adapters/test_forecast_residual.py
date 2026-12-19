@@ -82,3 +82,40 @@ def test_score_averages_the_channels():
     scores = adapter.predict(x)
 
     np.testing.assert_allclose(scores[10:], 3.0)
+
+
+class _FailingForecaster:
+    """Raises on every horizon in ``fail_on`` (all horizons if None)."""
+
+    def __init__(self, fail_on=None):
+        self.fail_on = fail_on
+        self.oracle = _OracleForecaster()
+
+    def predict(self, x, prediction_length):
+        if self.fail_on is None or prediction_length in self.fail_on:
+            raise RuntimeError("CUDA out of memory")
+        return self.oracle.predict(x, prediction_length)
+
+
+def test_failed_forecasts_are_counted_and_reported():
+    x = np.sin(np.arange(300, dtype=np.float32) / 7.0)
+    adapter = ForecastResidualAdapter(_FailingForecaster(), min_context=10)
+
+    with pytest.warns(RuntimeWarning, match="CUDA out of memory"):
+        scores = adapter.predict(x)
+
+    np.testing.assert_array_equal(scores, 0.0)
+    assert adapter.n_failed_steps == 300 - 10  # every scored step
+
+
+def test_partial_failure_counts_only_the_failed_steps():
+    # min_context=10 with max_horizon=96: horizons 5, 7, 11, 16, 24, 36, 54,
+    # 81, then 96 until the end. Fail only the first one (steps 10-14).
+    x = np.sin(np.arange(300, dtype=np.float32) / 7.0)
+    adapter = ForecastResidualAdapter(_FailingForecaster(fail_on={5}), min_context=10)
+
+    with pytest.warns(RuntimeWarning):
+        scores = adapter.predict(x)
+
+    assert adapter.n_failed_steps == 5
+    np.testing.assert_array_equal(scores, 0.0)  # the oracle is exact elsewhere
