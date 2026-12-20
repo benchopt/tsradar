@@ -16,7 +16,6 @@ n_classes : int
 """
 
 import json
-import warnings
 
 import numpy as np
 import pooch
@@ -47,25 +46,21 @@ def _load_ucr(
     from aeon.datasets import load_classification
 
     # Flags pinned: their defaults flip to False in aeon 1.5.
-    with warnings.catch_warnings():
-        warnings.filterwarnings(
-            "ignore", message=".*load_classification parameters", category=FutureWarning
-        )
-        path = str(config.get_data_path(key="UCR"))
-        X_tr, y_tr = load_classification(
-            dataset_name,
-            split="train",
-            extract_path=path,
-            load_equal_length=True,
-            load_no_missing=True,
-        )
-        X_te, y_te = load_classification(
-            dataset_name,
-            split="test",
-            extract_path=path,
-            load_equal_length=True,
-            load_no_missing=True,
-        )
+    path = str(config.get_data_path(key="UCR"))
+    X_tr, y_tr = load_classification(
+        dataset_name,
+        split="train",
+        extract_path=path,
+        load_equal_length=True,
+        load_no_missing=True,
+    )
+    X_te, y_te = load_classification(
+        dataset_name,
+        split="test",
+        extract_path=path,
+        load_equal_length=True,
+        load_no_missing=True,
+    )
     return X_tr, y_tr, X_te, y_te
 
 
