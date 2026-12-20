@@ -77,6 +77,9 @@ def test_anomaly_prefers_forecast_residual_for_forecast_capable_solver():
     assert scores.shape == (256,)
     assert np.ptp(scores) > 0
 
+    # A univariate series given as (T,) scores like its (T, 1) version.
+    np.testing.assert_allclose(adapter.predict(x[:, 0]), scores)
+
 
 def test_anomaly_keeps_embed_probe_for_embed_only_solver():
     solver = _EmbedOnlySolver.get_instance()

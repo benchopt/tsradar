@@ -257,12 +257,21 @@ class Objective(BaseObjective):
     # --- anomaly detection ---------------------------------------------
 
     def _eval_anomaly_detection(self, model):
+        # Adapters that can fail on part of a series (forecast residuals)
+        # count the steps they could not score: report their share, so a
+        # model that crashed is not read as a model that scores poorly.
+        failed_before = getattr(model, "n_failed_steps", None)
+
         # model.predict returns (T_j,) float scores per series
         scores = [np.asarray(model.predict(x)) for x in self.X_test]
 
         result = {}
         for name in self.metrics:
             result[name] = ALL_METRICS[name](self.y_test, scores)
+        if failed_before is not None:
+            n_steps = sum(len(s) for s in scores)
+            failed = model.n_failed_steps - failed_before
+            result["failed_step_ratio"] = failed / max(n_steps, 1)
         return result
 
     # ------------------------------------------------------------------
