@@ -119,9 +119,9 @@ def load_data_tsb_uad(path, records_ids, train_ratio, number):
         # compute split
         split = max(1, int(data.shape[0] * train_ratio))
 
-        # split in train/test
-        X_train.append(data[:split, 0].astype(np.float32))
-        X_test.append(data[split:, 0].astype(np.float32))
+        # split in train/test; series are (T, 1), as the data contract asks
+        X_train.append(data[:split, :1].astype(np.float32))
+        X_test.append(data[split:, :1].astype(np.float32))
         y_test.append(data[split:, 1].astype(np.int32))
 
     return X_train, X_test, y_test
