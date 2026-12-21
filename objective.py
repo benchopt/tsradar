@@ -14,11 +14,14 @@ from typing import Any
 import numpy as np
 from benchopt import BaseObjective
 
+from benchmark_utils.forecasting_metrics import protocol_metrics
 from benchmark_utils.metrics import (  # noqa: F401  (re-exported)
     ALL_METRICS,
     HIGHER_IS_BETTER,
     is_higher_better,
-    windows_valid_mask,
+)
+from benchmark_utils.windowing import (
+    forecast_metric_inputs,
 )
 
 
@@ -38,6 +41,8 @@ class Objective(BaseObjective):
         "dataset": {
             "name": [
                 "monash",
+                "time",
+                "gifteval",
                 "ucr",
                 "yahoo",
                 "mitdb",
@@ -62,6 +67,7 @@ class Objective(BaseObjective):
         metrics,
         cutoff_indexes=None,
         covariates=None,
+        protocol=None,
         **meta,
     ):
         """Store the data returned by ``Dataset.get_data``.
@@ -93,6 +99,9 @@ class Objective(BaseObjective):
             Forecasting only: the cutoffs of each test series.
         covariates : Covariates, optional
             Forecasting only: static, past and future covariates.
+        protocol : Protocol, optional
+            Forecasting only: the benchmark protocol the dataset reproduces.
+            Its metrics are reported after ``metrics``.
         **meta
             Passed on to the solver: ``prediction_length`` and ``freq`` for
             forecasting, ``n_classes`` for classification and event
@@ -107,7 +116,9 @@ class Objective(BaseObjective):
         self.cutoff_indexes = cutoff_indexes
         self.covariates = covariates if covariates is not None else Covariates()
         self.task = task
-        self.metrics = metrics
+        self.metrics = {name: ALL_METRICS[name] for name in metrics}
+        if protocol is not None:
+            self.metrics |= protocol_metrics(protocol)
         self.meta = meta  # freq, prediction_length, n_classes, …
 
     # ------------------------------------------------------------------
@@ -172,8 +183,7 @@ class Objective(BaseObjective):
         from benchmark_utils.inputs import ForecastInput
         from benchmark_utils.leakage import detect_forecast_leakage
 
-        # cutoff_indexes is Optional on the objective but always set for
-        # forecasting datasets.
+        # Always set for forecasting datasets.
         assert self.cutoff_indexes is not None
         forecast_input = ForecastInput(
             x=self.X_test,
@@ -181,11 +191,7 @@ class Objective(BaseObjective):
             covariates=self.covariates,
         )
 
-        # Disqualify models that peek at the future target. A leakage-free
-        # forecaster's output is invariant to changes beyond each cutoff;
-        # any sensitivity to the future means the reported metrics would be
-        # invalid, so we surface ``leakage=1`` and set every metric to +inf
-        # (the worst value, since benchopt minimises).
+        # A forecast that reads the future target gets inf on every metric.
         start = time.perf_counter()
         output = model.predict(forecast_input)
         predict_time = time.perf_counter() - start
@@ -199,37 +205,21 @@ class Objective(BaseObjective):
 
         forecast = output.flatten()  # (M, H, C, Q)
 
-        # Concatenate per-series targets into a single (M, H, C) array, in the
-        # same order the flattened forecast iterates (series-major, cutoff-minor).
-        y_true = np.concatenate([np.asarray(yt) for yt in self.y_test], axis=0)
-
-        # nan_mask carries the original NaN locations of imputed
-        # targets: metrics score the valid points only.
-        nan_masks = self.meta.get("nan_mask")
-        valid_mask = None
-        if nan_masks:
-            valid_mask = windows_valid_mask(
-                nan_masks, self.cutoff_indexes, y_true.shape
-            )
-
-        kwargs = dict(
-            y_train=self.X_train,
-            seasonality=self.meta.get("seasonality", 1),
-            alpha=self.meta.get("mcis_alpha", 0.05),
-            series_list=self.X_test,
-            cutoff_indexes=self.cutoff_indexes,
-            nan_masks=nan_masks,
-            valid_mask=valid_mask,
+        # Imputed targets (``nan_mask``) are scored as missing.
+        y_true, kwargs = forecast_metric_inputs(
+            self.X_test, self.y_test, self.cutoff_indexes, self.meta.get("nan_mask")
+        )
+        kwargs |= dict(
+            seasonality=self.meta.get("seasonality", 1), freq=self.meta["freq"]
         )
         result = {
-            name: ALL_METRICS[name](y_true, forecast, **kwargs) for name in self.metrics
+            name: metric(y_true, forecast, **kwargs)
+            for name, metric in self.metrics.items()
         }
         result["leakage"] = 0.0
         result["predict_time"] = predict_time
-        # benchopt's stopping criterion monitors a single 'value' key; expose
-        # the primary requested metric under that name (mirrors the leakage
-        # path above, which sets value=inf as the worst possible score).
-        result["value"] = result[self.metrics[0]]
+        # benchopt monitors ``value``: the first metric.
+        result["value"] = result[next(iter(self.metrics))]
         return result
 
     # --- classification ------------------------------------------------
@@ -239,8 +229,8 @@ class Objective(BaseObjective):
         y_true = np.asarray(self.y_test)
 
         result = {}
-        for name in self.metrics:
-            result[name] = ALL_METRICS[name](y_true, y_pred)
+        for name, metric in self.metrics.items():
+            result[name] = metric(y_true, y_pred)
         return result
 
     # --- event detection -----------------------------------------------
@@ -250,8 +240,8 @@ class Objective(BaseObjective):
         preds = [np.asarray(model.predict(x)) for x in self.X_test]
 
         result = {}
-        for name in self.metrics:
-            result[name] = ALL_METRICS[name](self.y_test, preds)
+        for name, metric in self.metrics.items():
+            result[name] = metric(self.y_test, preds)
         return result
 
     # --- anomaly detection ---------------------------------------------
@@ -261,8 +251,8 @@ class Objective(BaseObjective):
         scores = [np.asarray(model.predict(x)) for x in self.X_test]
 
         result = {}
-        for name in self.metrics:
-            result[name] = ALL_METRICS[name](self.y_test, scores)
+        for name, metric in self.metrics.items():
+            result[name] = metric(self.y_test, scores)
         return result
 
     # ------------------------------------------------------------------
