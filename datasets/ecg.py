@@ -14,36 +14,14 @@ task    : "anomaly_detection"
 metrics : ["auc_roc", "auc_pr", "f1_pa"]
 """
 
-from pathlib import Path
-
-import numpy as np
-import pandas as pd
 from benchopt import BaseDataset
 
 from benchmark_utils.download_pooch import fetch_tsb_uad, load_data_tsb_uad
 from benchmark_utils.metrics import AD_METRICS
 
-
-def _load_records(db_path, record_ids, number):
-    db_path = Path(db_path)
-    if record_ids in (None, "all", ["all"]):
-        record_ids = [
-            f.stem for f in db_path.glob("*.out") if f.stem != "MBA_ECG14046_data"
-        ]
-    if number > 0:
-        record_ids = record_ids[:number]
-
-    X_list, y_list = [], []
-    for rid in record_ids:
-        path = db_path / f"{rid}.out"
-        if not path.exists():
-            continue
-        data = pd.read_csv(path, header=None).dropna().to_numpy()
-        if data.shape[1] < 2:
-            continue
-        X_list.append(data[:, 0].astype(np.float32))
-        y_list.append(data[:, 1].astype(np.int32))
-    return X_list, y_list
+# MBA_ECG14046_data has the same values as MBA_ECG14046_data_0 to _46 joined
+# end to end, and those are loaded too: with it, this recording counts twice.
+DUPLICATED_RECORDS = ("MBA_ECG14046_data",)
 
 
 class Dataset(BaseDataset):
@@ -84,6 +62,7 @@ class Dataset(BaseDataset):
             records_ids=self.record_ids,
             train_ratio=self.train_ratio,
             number=self.number,
+            exclude=DUPLICATED_RECORDS,
         )
 
         if not X_test:
