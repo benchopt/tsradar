@@ -41,7 +41,12 @@ from benchmark_utils.metrics import is_higher_better  # noqa: E402
 
 
 _NON_SCORE_COLUMNS = frozenset(
-    {"objective_name", "objective_full_name", "objective_failed_step_ratio"}
+    {
+        "objective_name",
+        "objective_full_name",
+        "objective_failed_step_ratio",
+        "objective_predict_time",
+    }
 )
 
 
