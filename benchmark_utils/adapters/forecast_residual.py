@@ -20,6 +20,8 @@ Usage
     scores = adapter.predict(x_test)   # (T,) anomaly scores
 """
 
+import warnings
+
 import numpy as np
 
 from .base import BaseTSFMAdapter
@@ -43,6 +45,9 @@ class ForecastResidualAdapter(BaseTSFMAdapter):
         self.forecaster = forecaster
         self.max_horizon = max_horizon
         self.min_context = min_context
+        # Timesteps left at score 0 because their forecast raised. Read by
+        # the objective, so a failing model does not pass for a weak one.
+        self.n_failed_steps = 0
 
     def predict(self, x: np.ndarray) -> np.ndarray:
         """Score every timestep of a test series.
@@ -85,7 +90,19 @@ class ForecastResidualAdapter(BaseTSFMAdapter):
                     prediction_length=h,
                 )
                 preds = output.point[0]  # (n_cutoffs, h, C)
-            except Exception:
+            except Exception as e:
+                # Keep scoring the other horizons, but say so: a CUDA OOM on
+                # long series would otherwise leave zeros that look like a
+                # poor model.
+                n_failed = sum(min(h, T - c) for c in cutoffs)
+                self.n_failed_steps += n_failed
+                warnings.warn(
+                    f"ForecastResidualAdapter: forecasting {len(cutoffs)} windows "
+                    f"of horizon {h} failed, {n_failed} steps left at score 0: "
+                    f"{type(e).__name__}: {e}",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
                 continue
             for k, c in enumerate(cutoffs):
                 actual = x[c : c + h]
