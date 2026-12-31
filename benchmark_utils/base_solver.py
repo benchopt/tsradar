@@ -160,6 +160,21 @@ class _WindowedForecastAdapter(BaseTSFMAdapter):
     ) -> ForecastOutput:
         # Ignore prediction_length override — trained for a fixed horizon.
         H = self.prediction_length
+        if self._head is None:
+            # Training series too short for one window: last-value forecast.
+            quantiles = []
+            for series, cutoffs in zip(x.x, x.cutoff_indexes):
+                series = np.asarray(series, dtype=np.float32)
+                if series.ndim == 1:
+                    series = series[:, None]
+                pred = np.zeros(
+                    (len(cutoffs), H, series.shape[1], 1), dtype=np.float32
+                )
+                for k, cutoff in enumerate(cutoffs):
+                    if cutoff > 0:
+                        pred[k] = series[cutoff - 1][None, :, None]
+                quantiles.append(pred)
+            return ForecastOutput(quantiles=quantiles, quantile_levels=(0.5,))
         windows, layout, per_series_shape = [], [], []
 
         for series_idx, (series, cutoffs) in enumerate(zip(x.x, x.cutoff_indexes)):
@@ -180,7 +195,7 @@ class _WindowedForecastAdapter(BaseTSFMAdapter):
                 windows.append(window)
                 layout.append((series_idx, cutoff_idx))
 
-        if not windows or self._head is None:
+        if not windows:
             return ForecastOutput(quantiles=[], quantile_levels=(0.5,))
 
         embs = self.solver.embed(windows)  # (N, D)
