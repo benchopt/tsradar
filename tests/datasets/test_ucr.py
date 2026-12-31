@@ -10,9 +10,7 @@ from benchopt.benchmark import Benchmark
 pytest.importorskip("tslearn")
 
 BENCHMARK_DIR = Path(__file__).parents[2]
-Dataset, = Benchmark(BENCHMARK_DIR).check_dataset_patterns(
-    ["UCR"], class_only=True
-)
+(Dataset,) = Benchmark(BENCHMARK_DIR).check_dataset_patterns(["UCR"], class_only=True)
 ucr = inspect.getmodule(Dataset)
 
 
@@ -73,7 +71,6 @@ def test_get_data_contract_through_fallback(monkeypatch):
     monkeypatch.setattr("aeon.datasets.load_classification", aeon_result(4, 2))
     data = Dataset.get_instance(dataset_name="PLAID", debug=False).get_data()
     assert data["task"] == "classification"
-    assert data["metrics"] == ["accuracy", "balanced_accuracy", "f1_weighted"]
     assert data["n_classes"] == 2
     assert data["X_train"][0].shape == (3, 1)
     assert data["y_train"].tolist() == [0, 1, 0, 1]

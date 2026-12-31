@@ -214,11 +214,12 @@ def test_objective_passes_contexts_and_row_index():
         cutoff_indexes=cutoffs,
         covariates=Covariates(),
         task="forecasting",
-        metrics=protocol_metrics(PROTOCOLS["gluonts"]),
+        extra_metrics=protocol_metrics(PROTOCOLS["gluonts"]),
         prediction_length=H,
         freq="H",
         seasonality=case["seasonality"],
     )
+    assert list(obj.metrics)[: len(FORECASTING_METRICS)] == list(FORECASTING_METRICS)
     forecast = ForecastOutput(
         quantiles=case["quantiles"], quantile_levels=case["levels"]
     )
