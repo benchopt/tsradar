@@ -82,10 +82,11 @@ def fetch_tsb_uad(name: str) -> Path:
     return subdir
 
 
-def load_data_tsb_uad(path, records_ids, train_ratio, number):
+def load_data_tsb_uad(path, records_ids, train_ratio, number, exclude=()):
     """
     Load series from a dataset given the path, the record ids
-    to get and a training ratio.
+    to get and a training ratio. With ``records_ids="all"``, every record
+    except those in ``exclude`` is loaded.
     """
     # files names
     path = Path(path)
@@ -100,7 +101,9 @@ def load_data_tsb_uad(path, records_ids, train_ratio, number):
     # get ids of records
     if records_ids in (None, "all", ["all"]):
         records_ids = [
-            f.stem for f in path.glob("*" + extension) if f.stem.startswith(base_name)
+            f.stem
+            for f in path.glob("*" + extension)
+            if f.stem.startswith(base_name) and f.stem not in exclude
         ]
 
     if number in (None, -1):
