@@ -33,7 +33,6 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import scikit_posthocs as sp
 from benchopt import BasePlot
 from scipy.stats import friedmanchisquare, rankdata, studentized_range
 
@@ -41,11 +40,16 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from benchmark_utils.metrics import is_higher_better  # noqa: E402
 
 
+_NON_SCORE_COLUMNS = frozenset(
+    {"objective_name", "objective_full_name", "objective_failed_step_ratio"}
+)
+
+
 def discover_metrics(df: pd.DataFrame) -> list[str]:
     """Return all numeric objective_* columns that have any non-NaN values."""
     cols = []
     for c in df.columns:
-        if not c.startswith("objective_") or c == "objective_name":
+        if not c.startswith("objective_") or c in _NON_SCORE_COLUMNS:
             continue
         if not pd.api.types.is_numeric_dtype(df[c]):
             continue
@@ -135,6 +139,8 @@ def _cd_global(df: pd.DataFrame, ax: plt.Axes, alpha: float = 0.05) -> str:
     Friedman "block" of size k. Mean rank per solver, Nemenyi pairwise p-values,
     and the Demšar CD overlay are computed on that stacked rank matrix.
     """
+    import scikit_posthocs as sp
+
     metrics = discover_metrics(df)
     if not metrics:
         ax.text(
@@ -282,6 +288,8 @@ def cd_for_metric(
     top_k: int | None = None,
 ) -> str:
     """Render a CD diagram on `ax`. Returns a one-line status for stdout."""
+    import scikit_posthocs as sp
+
     if metric == GLOBAL_KEY:
         return _cd_global(df, ax, alpha=alpha)
 
@@ -484,8 +492,7 @@ def _get_objective_cols(df):
     objective_cols = [
         c
         for c in df.columns
-        if c.startswith("objective_")
-        and c not in ("objective_name", "objective_full_name")
+        if c.startswith("objective_") and c not in _NON_SCORE_COLUMNS
     ]
     return objective_cols + [GLOBAL_KEY]
 
