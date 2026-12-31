@@ -49,13 +49,18 @@ class ForecastResidualAdapter(BaseTSFMAdapter):
 
         Parameters
         ----------
-        x : (T, C)
+        x : (T, C), or (T,) for a univariate series
 
         Returns
         -------
         scores : (T,) float — higher means more anomalous.
             Timesteps before ``min_context`` receive score 0.
         """
+        # Forecasts are (n_cutoffs, h, C): a 1-D ``x`` would broadcast against
+        # them into an (n, n) error matrix instead of one residual per step.
+        x = np.asarray(x)
+        if x.ndim == 1:
+            x = x[:, None]
         T = x.shape[0]
         scores = np.zeros(T, dtype=np.float32)
 
