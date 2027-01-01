@@ -5,9 +5,9 @@ These models predict by in-context learning on a table of rows.
 - **Classification** flattens each ``(T, C)`` sample into a ``(T*C,)`` row and
   fits the model's classifier on the training rows.
 - **Forecasting** recasts each series as tabular regression on
-  timestamp-derived features (index / calendar / auto-seasonal),
-  reusing tabicl's forecasting pipeline (``tabicl.forecast``) with the model's
-  own regressor plugged in through :class:`_RegressorEngine`.
+  timestamp-derived features (index / calendar / auto-seasonal) and the known
+  covariates, reusing tabicl's forecasting pipeline (``tabicl.forecast``) with
+  the model's own regressor plugged in through :class:`_RegressorEngine`.
 
 A new model subclasses :class:`TabularFMSolver`. ``doc/tabular_fm.rst``
 explains how its two hooks serve each task.
@@ -79,7 +79,9 @@ class _RegressorEngine(ForecastEngine):
         return result
 
 
-def forecast_windows(forecaster, inputs, prediction_length, quantile_levels, freq):
+def forecast_windows(
+    forecaster, inputs, prediction_length, quantile_levels, freq, known=None
+):
     """Forecast a batch of history windows with a tabicl-pipeline forecaster.
 
     Parameters
@@ -92,6 +94,9 @@ def forecast_windows(forecaster, inputs, prediction_length, quantile_levels, fre
     quantile_levels : sequence of float
     freq : str
         Frequency alias for the synthesized timestamps.
+    known : list of array-like, shape (lookback_i + prediction_length, K), optional
+        Known covariates of each window, over its history and the horizon.
+        Each becomes a feature column, shared by the window's channels.
 
     Returns
     -------
@@ -139,6 +144,22 @@ def forecast_windows(forecaster, inputs, prediction_length, quantile_levels, fre
     future = pd.DataFrame(
         {"item_id": np.repeat(ids, prediction_length), "timestamp": ts[fut_pos]}
     )
+    if known is not None:
+        known = [np.asarray(k, dtype=np.float32).reshape(len(k), -1) for k in known]
+        for k in range(known[0].shape[1]):
+            # Rows follow ``windows``: the trimmed history, once per channel.
+            context[f"covariate_{k}"] = np.concatenate(
+                [
+                    np.tile(cov[: len(inp)][-len(w) :, k], C)
+                    for cov, inp, w, C in zip(known, inputs, windows, shapes)
+                ]
+            )
+            future[f"covariate_{k}"] = np.concatenate(
+                [
+                    np.tile(cov[len(inp) :, k], C)
+                    for cov, inp, C in zip(known, inputs, shapes)
+                ]
+            )
 
     pred = forecaster.predict_df(context, future_df=future, quantiles=qs)
 
@@ -241,11 +262,16 @@ class TabularFMSolver(BaseTSFMSolver):
         return super().build_adapter(task, model)
 
     def forecast_batch(self, inputs, covariates, prediction_length):
+        # tabicl reads known covariates only: past-only and static ones are dropped.
+        known = None
+        if covariates and covariates[0].future_covars is not None:
+            known = [cov.future_covars[0] for cov in covariates]
         preds = forecast_windows(
             self.model,
             inputs,
             prediction_length,
             self.quantile_levels,
             self.meta.get("freq"),
+            known,
         )
         return [torch.from_numpy(p) for p in preds]  # each (H, C, Q)

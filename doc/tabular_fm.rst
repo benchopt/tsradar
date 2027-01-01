@@ -42,6 +42,10 @@ and the features are computed from its timestamp:
 - ``periodic``: sine and cosine features at the seasonal periods detected by an
   FFT on the history.
 
+Known covariates (``future_covars``) are added as feature columns, over the
+history and the horizon. tabicl has no use for past-only or static covariates,
+so they are dropped.
+
 The history rows form the context. The future steps are query rows, whose
 features are known in advance from their timestamps. The model predicts
 quantiles of the target for each of them.
@@ -100,7 +104,8 @@ Forecasting
    batches of windows to ``forecast_batch``.
 4. ``forecast_batch`` calls ``forecast_windows``. It trims each window to
    ``max_context_length`` steps, builds timestamps for the history and the
-   horizon, and calls ``predict_df`` on the forecaster.
+   horizon, adds the known covariates as columns, and calls ``predict_df`` on
+   the forecaster.
 5. tabicl computes the features of each series and runs
    ``_RegressorEngine._inference_routine`` on each of them. It uses up to 8
    loky processes on CPU, one process per GPU with several GPUs, and the main
