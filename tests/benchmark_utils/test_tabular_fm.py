@@ -6,6 +6,7 @@ import pytest
 pytest.importorskip("tabicl.forecast")
 
 from sklearn.base import BaseEstimator  # noqa: E402
+from sklearn.linear_model import LinearRegression  # noqa: E402
 from sklearn.tree import DecisionTreeClassifier  # noqa: E402
 from tabicl.forecast import TabICLForecaster  # noqa: E402
 
@@ -82,6 +83,23 @@ def test_forecast_windows_long_yearly_history():
         _forecaster(max_context_length=1024), [np.ones(900)], 6, QS, "Y"
     )
     assert out[0].shape == (6, 1, len(QS))
+
+
+def _predict_linear(model, X, levels):
+    return np.tile(model.predict(X)[:, None], (1, len(levels)))
+
+
+def test_forecast_windows_reads_known_covariates():
+    # Windows longer than the context, so the history trim must align x with y.
+    rng = np.random.default_rng(0)
+    H, x = 4, [rng.normal(size=44), rng.normal(size=30)]
+    inputs = [np.stack([3 * x[0][:40], -x[0][:40]], axis=1), 3 * x[1][:26]]
+    forecaster = TabICLForecaster(max_context_length=32)
+    forecaster.predictor = _RegressorEngine(LinearRegression(), _predict_linear)
+    out = forecast_windows(forecaster, inputs, H, QS, "D", known=x)
+    np.testing.assert_allclose(out[0][:, 0, 0], 3 * x[0][40:], atol=1e-3)
+    np.testing.assert_allclose(out[0][:, 1, 0], -x[0][40:], atol=1e-3)
+    np.testing.assert_allclose(out[1][:, 0, 0], 3 * x[1][26:], atol=1e-3)
 
 
 class _FakeSolver(TabularFMSolver):
