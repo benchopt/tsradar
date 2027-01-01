@@ -1,4 +1,4 @@
-"""Tests for the Chronos2 solver wiring (no model load required)."""
+"""Tests for the Chronos solver wiring (no model load required)."""
 
 from pathlib import Path
 
@@ -13,12 +13,11 @@ from benchmark_utils.inputs import ForecastInput
 
 BENCHMARK_DIR = Path(__file__).parents[2]
 
-(Solver,) = Benchmark(BENCHMARK_DIR).check_solver_patterns(
-    ["chronos2"], class_only=True
-)
+(Solver,) = Benchmark(BENCHMARK_DIR).check_solver_patterns(["chronos"], class_only=True)
 
 
 def test_model_ids():
+    assert Solver.get_instance(version="t5-small").model_id == "amazon/chronos-t5-small"
     assert Solver.get_instance(version="2").model_id == "amazon/chronos-2"
     assert (
         Solver.get_instance(version="2-small").model_id == "autogluon/chronos-2-small"
@@ -89,3 +88,34 @@ def test_covariates_follow_fev_bench():
     # categories are passed as strings, which Chronos-2 encodes itself
     assert inp["future_covariates"]["future_1"].tolist() == ["0.0", "1.0"]
     assert "hist_0" not in inp["future_covariates"]
+
+
+def test_t5_forecast_layout():
+    solver = Solver.get_instance(version="t5-small")
+
+    class FakePipeline:
+        def predict(self, batch, prediction_length):
+            # 20 samples, each equal to the history's last value
+            return torch.stack([x[-1].expand(20, prediction_length) for x in batch])
+
+    solver.model = FakePipeline()
+    x = ForecastInput(x=[np.arange(20.0).reshape(10, 2)], cutoff_indexes=[[4, 8]])
+    out = solver.forecast(x, 3, quantile_levels=CANONICAL_QUANTILE_LEVELS)
+    # (cutoffs, H, C, Q), channel c forecast at its last observed value
+    assert out.quantiles[0].shape == (2, 3, 2, 9)
+    np.testing.assert_allclose(out.quantiles[0][1, :, :, 4], [[14, 15]] * 3)
+
+
+def test_t5_time_embed_per_channel():
+    solver = Solver.get_instance(version="t5-small")
+
+    class FakePipeline:
+        def embed(self, x):  # (rows, T) -> (rows, T + 1, D=2), tokens echo x
+            tokens = torch.cat([x, torch.zeros(len(x), 1)], dim=1)
+            return torch.stack([tokens, -tokens], dim=-1), None
+
+    solver.model = FakePipeline()
+    (emb,) = solver.time_embed([np.arange(8.0).reshape(4, 2)])
+    # 4 steps + EOS, then (C * D) features: channel-major
+    assert emb.shape == (5, 4)
+    np.testing.assert_allclose(emb[1], [2, -2, 3, -3])
