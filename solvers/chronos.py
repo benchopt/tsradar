@@ -1,132 +1,181 @@
 """Chronos solver for the TSFM benchmark (local inference).
 
+``version`` selects the pipeline and its checkpoints: the original T5 Chronos,
+Chronos-2 or Chronos-3. Chronos-2 and -3 take the same inputs and give the same
+embeddings; Chronos-3 reads up to 32768 steps. T5 Chronos is univariate, with
+no covariates, and forecasts by Monte-Carlo sampling.
+
 Directly supports:
-  - forecasting : zero-shot via ``ChronosPipeline.predict`` (Monte-Carlo sampling)
+  - forecasting : zero-shot via ``predict_quantiles`` (``predict`` for T5)
 
 Additionally provides:
-  - ``embed_batch``: pooled encoder embeddings for classification and
-    anomaly detection via the default adaptation strategies.
+  - ``time_embed_batch``: encoder embeddings of the context patches, which the
+    base solver mean-pools for classification.
 
 Model loading is done in ``set_objective`` (untimed). Inference batches
-every (series, cutoff, channel) tuple into chunked ``ChronosPipeline.predict``
-calls — Chronos v1 is univariate so each channel is processed independently.
+(series, cutoff) pairs into ``predict_quantiles`` calls:
+the pipeline accepts a list of variable-length inputs and applies
+left-padding internally. Covariates go with their target as in fev-bench's
+``predict_fev``, categories as strings.
 
 References
 ----------
     https://github.com/amazon-science/chronos-forecasting
 """
 
+import sys
+
 import numpy as np
 import torch
-from chronos import ChronosPipeline
+from chronos import Chronos2Pipeline, Chronos3Pipeline, ChronosPipeline
+from einops import rearrange
 
-from benchmark_utils.adapters import POOLERS
-from benchmark_utils.base_solver import BaseTSFMSolver, LinearProbeHead
+from benchmark_utils.base_solver import (
+    BaseTSFMSolver,
+    LinearProbeHead,
+    embed_in_batches,
+)
+from benchmark_utils.forecasting_constants import CANONICAL_QUANTILE_LEVELS
 
 
 class Solver(LinearProbeHead, BaseTSFMSolver):
-    """Chronos v1 zero-shot solver.
+    """Chronos zero-shot solver.
 
     Parameters
     ----------
-    model_size : str
-        Chronos model variant: "tiny", "mini", "small", "base", "large".
-    pooler : {"mean", "max", "last"}
-        Pooling strategy over the time-token axis for embed_batch.
+    version : str
+        Checkpoint: "t5-tiny", "t5-mini", "t5-small", "t5-base" or "t5-large"
+        for T5 Chronos, "2" (the leaderboard Chronos-2) or "2-small" for
+        Chronos-2, "3-tiny", "3-mini", "3-small", "3-base" or "3-large" for
+        Chronos-3.
+    cross_learning : bool
+        Share information across the series of a batch. Chronos-2 then puts
+        every series and covariate of a batch in one group, so a target can no
+        longer tell its own covariates apart. Ignored by T5 Chronos.
     """
 
     name = "Chronos"
 
-    requirements = ["pip::chronos-forecasting>=2.2", "pip::torch"]
+    # Chronos-2 batches internally, so each call gets a whole window group.
+    inference_batch_size = sys.maxsize
+    batch_size = 100
+    # T5 left-pads a call's histories into one O(L^2) attention: cap its rows.
+    t5_batch_size = 16
 
-    # Cap how many univariate histories go through one pipeline.predict call.
-    # Chronos v1 left-pads the whole list into a single T5 forward whose
-    # attention is O(L^2) in the padded length, so batching everything at once
-    # blows up memory on datasets with many long series (e.g. m4_weekly).
-    PREDICT_BATCH_SIZE = 16
+    requirements = ["pip::chronos-forecasting>=3.0", "pip::einops"]
 
     parameters = {
-        "model_size": ["small"],
-        "pooler": ["mean"],
+        "version": ["t5-small", "2", "3-base"],
+        "cross_learning": [False],
     }
 
     @property
-    def supported_tasks(self) -> set:
+    def supported_tasks(self):
         return {"forecasting", "classification", "anomaly_detection"}
 
     @property
-    def model_id(self) -> str:
-        return f"amazon/chronos-t5-{self.model_size}"
+    def is_t5(self):
+        return self.version.startswith("t5")
+
+    @property
+    def model_id(self):
+        if self.is_t5:
+            return f"amazon/chronos-{self.version}"
+        if self.version == "2":
+            return "amazon/chronos-2"
+        org = "amazon" if self.version.startswith("3") else "autogluon"
+        return f"{org}/chronos-{self.version}"
 
     def load_model(self, device, dtype):
-        return ChronosPipeline.from_pretrained(
-            self.model_id,
-            device_map=device,
-            dtype=dtype,
+        if self.is_t5:
+            return ChronosPipeline.from_pretrained(
+                self.model_id, device_map=device, dtype=dtype
+            )
+        if self.version.startswith("3"):
+            # Without dtype, the pipeline keeps the float16 checkpoint on CUDA.
+            return Chronos3Pipeline.from_pretrained(self.model_id, device_map=device)
+        return Chronos2Pipeline.from_pretrained(
+            self.model_id, device_map=device, dtype=dtype
         )
 
     @property
-    def quantile_levels(self) -> tuple[float, ...]:
-        return (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
+    def quantile_levels(self):
+        # predict_quantiles slices the native grid, no interpolation.
+        return CANONICAL_QUANTILE_LEVELS
 
     def forecast_batch(self, inputs, covariates, prediction_length):
-        # Chronos v1 is univariate — split each (T, C) input into C 1-D tensors.
-        univariate: list[torch.Tensor] = []
-        layout: list[tuple[int, int]] = []  # (inp_idx, channel_idx)
+        if self.is_t5:
+            return self._forecast_t5(inputs, prediction_length)
+        # inputs: list of (T, C) tensors; Chronos-2 expects (C, T)
+        chrono_inputs = []
+        for inp, cov in zip(inputs, covariates):
+            past, future = {}, {}
+            for kind, arrays, categorical in (
+                ("hist", cov.hist_covars, cov.hist_categorical),
+                ("future", cov.future_covars, cov.future_categorical),
+            ):
+                if arrays is None:
+                    continue
+                for j, col in enumerate(np.asarray(arrays[0]).T):
+                    if categorical is not None and categorical[j]:
+                        col = col.astype(str)
+                    past[f"{kind}_{j}"] = col[: len(inp)]
+                    if kind == "future":
+                        future[f"{kind}_{j}"] = col[len(inp) :]
+            chrono_inputs.append(
+                {"target": inp.T, "past_covariates": past, "future_covariates": future}
+            )
+        while True:
+            try:
+                with torch.no_grad():
+                    output, _ = self.model.predict_quantiles(
+                        chrono_inputs,
+                        prediction_length=prediction_length,
+                        quantile_levels=list(self.quantile_levels),
+                        batch_size=self.batch_size,
+                        cross_learning=self.cross_learning,
+                    )
+                break
+            except torch.OutOfMemoryError:
+                # Halve the rows per forward pass; later calls keep the smaller size.
+                if self.batch_size == 1:
+                    raise
+                torch.cuda.empty_cache()
+                self.batch_size //= 2
+        return [rearrange(pred, "c h q -> h c q") for pred in output]
 
-        for inp_idx, inp in enumerate(inputs):
-            x = inp.float().cpu()  # (T, C)
-            if x.ndim == 1:
-                x = x.unsqueeze(-1)
-            for c in range(x.shape[1]):
-                univariate.append(x[:, c])  # (T,)
-                layout.append((inp_idx, c))
-
-        # Seed before sampling: Chronos v1 is non-deterministic by default.
-        # A fixed seed ensures identical histories produce identical draws —
-        # required by the leakage probe which compares two predict() calls.
+    def _forecast_t5(self, inputs, prediction_length):
+        """Quantiles of T5 Chronos samples, one channel at a time."""
+        univariate = [x for inp in inputs for x in inp.float().cpu().T]  # (T,) each
+        # Identical histories must give identical draws for the leakage probe.
         torch.manual_seed(0)
-        all_samples: list[torch.Tensor] = []
+        samples = []
         with torch.no_grad():
-            for start in range(0, len(univariate), self.PREDICT_BATCH_SIZE):
-                batch = univariate[start : start + self.PREDICT_BATCH_SIZE]
-                all_samples.append(
+            for start in range(0, len(univariate), self.t5_batch_size):
+                batch = univariate[start : start + self.t5_batch_size]
+                samples.append(
                     self.model.predict(batch, prediction_length=prediction_length)
                 )
-        samples = torch.cat(all_samples, dim=0).float().cpu().numpy()
-        # samples: (total_univariate, num_samples, H)
+        samples = torch.cat(samples).float().numpy()  # (rows, samples, H)
+        q = np.quantile(samples, q=list(self.quantile_levels), axis=1)  # (Q, rows, H)
+        q = torch.from_numpy(rearrange(q, "q r h -> h r q"))
+        return list(torch.split(q, [inp.shape[1] for inp in inputs], dim=1))
 
-        q_levels = self.quantile_levels
-        q_arr = np.quantile(samples, q=list(q_levels), axis=1).transpose(1, 0, 2)
-        # q_arr: (total_univariate, Q, H)
+    def time_embed_batch(self, inputs):
+        """One (tokens, C * D) array per (T, C) input."""
 
-        # Reassemble per-input (H, C, Q) tensors.
-        by_input: dict[int, dict[int, np.ndarray]] = {}
-        for k, (inp_idx, c) in enumerate(layout):
-            by_input.setdefault(inp_idx, {})[c] = q_arr[k]  # (Q, H)
-
-        results = []
-        for inp_idx in range(len(inputs)):
-            channels = by_input[inp_idx]
-            # q_arr[k] is (Q, H); .T gives (H, Q); stack over C → (H, C, Q)
-            result = np.stack([channels[c].T for c in range(len(channels))], axis=1)
-            results.append(torch.from_numpy(result))
-        return results
-
-    def embed_batch(self, inputs):
-        pooler = POOLERS[self.pooler]()
-        results = []
-        for inp in inputs:
-            x = inp.float().cpu().numpy()  # (T, C)
-            if x.ndim == 1:
-                x = x[:, None]
-            # Flatten channels into batch axis (pipeline is univariate)
-            flat = torch.from_numpy(x.T.copy())  # (C, T)
+        def embed(x):  # (B, T, C) -> B windows of (tokens, C * D)
+            # Chronos treats NaN as missing, but +/-inf would make it all NaN.
+            x = torch.where(torch.isfinite(x), x, torch.nan)
             with torch.no_grad():
-                emb, _ = self.model.embed(flat)  # (C, T_tok, D)
-            emb_np = emb.float().cpu().numpy()
-            # (C, T_tok, D) → (1, T_tok, C, D) to match pooler convention
-            emb_4d = emb_np.transpose(1, 0, 2)[None]
-            pooled = pooler.pool(emb_4d)  # (1, C, D)
-            results.append(torch.from_numpy(pooled[0].reshape(-1).astype(np.float32)))
-        return results
+                if self.is_t5:
+                    # One T5 token per step, then EOS.
+                    emb, _ = self.model.embed(rearrange(x, "b t c -> (b c) t"))
+                    emb = rearrange(emb, "(b c) p d -> b c p d", b=len(x))
+                else:
+                    embeddings, _ = self.model.embed(x.transpose(1, 2))  # (C, P + 2, D)
+                    # The last two tokens are [REG] and the output patch.
+                    emb = torch.stack(list(embeddings))[:, :, :-2]
+            return rearrange(emb.float().cpu(), "b c p d -> b p (c d)")
+
+        return embed_in_batches(inputs, embed, 256)

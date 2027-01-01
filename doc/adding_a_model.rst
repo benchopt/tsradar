@@ -54,8 +54,8 @@ Model                                       Example
 =========================================== ========================================
 embeddings only                             ``mantis.py``
 forecasts only                              ``tirex2.py``
-forecasts and per-step embeddings           ``chronos2.py``, ``timesfm.py``
-forecasts and series embeddings             ``chronos.py``
+forecasts and per-step embeddings           ``chronos.py``, ``timesfm.py``
+forecasts and series embeddings             ``moment.py``
 in-context learning on the training labels  ``tabicl.py``, ``tabpfn.py``
                                             (see ``doc/tabular_fm.rst``)
 =========================================== ========================================

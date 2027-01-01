@@ -43,7 +43,7 @@ To run the test suite, install them with ``benchopt install`` (which needs an ac
 
    $ conda create -n tsfm python=3.13 && conda activate tsfm
    $ pip install --group dev   # benchopt + pytest, requires pip >= 25.1
-   $ benchopt install . -s Chronos2 -s Timestral -s TabICL-v2 -y
+   $ benchopt install . -s Chronos -s Timestral -s TabICL-v2 -y
    $ python -m pytest
 
 Type checking is configured in ``pyproject.toml``; run it with:
